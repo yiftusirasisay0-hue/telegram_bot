@@ -707,7 +707,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 # ============================================
 def main() -> None:
     """Start the bot."""
-    TOKEN = "8916889419:AAEdx8c3e-9UHWmZ2oPv6tNdA4rbHj8AQvM"
+    TOKEN = os.environ.get('BOT_TOKEN', '8916889419:AAEdx8c3e-9UHWmZ2oPv6tNdA4rbHj8AQvM')
 
     # Create Application
     application = Application.builder().token(TOKEN).build()
