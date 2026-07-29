@@ -26,8 +26,12 @@ PAYMENT_METHODS = {
     "crypto": "Crypto (USDT)",
     "telegram_star": "Telegram star",
     "cbe": "CBE",
+    "telebirr": "Telebirr",
     "mpesa": "MPesa",
 }
+
+# Admin username
+ADMIN_USERNAME = "@jobenale"
 
 # Payment instructions for Crypto and Mobile Banking only
 PAYMENT_INSTRUCTIONS = {
@@ -60,16 +64,29 @@ PAYMENT_INSTRUCTIONS = {
             "• Use only the 3 networks above"
         ),
     "cbe": (
-        "🏦 **CBE ክፍያ መመሪያ**\n\n"
-        "1️⃣ ወደ ታች ባለው የባንክ አካውንት ይክፈሉ:\n"
-        "📋 አካውንት ቁጥር: 1000130939547\n"
-        "👤 ስም: ኤርሚያስ ፋሲል\n\n"
-        "2️⃣ የክፍያ መጠን: ተመጣጣኝ ብር (500 ETB(ተደጋጋሚ) or 1000 ETB)(አንድ ጊዘ)\n\n"
-        "3️⃣ ከከፈሉ በኋላ screenshot ይላኩ\n\n"
-        "⚠️ *ማሳሰቢያ*:** የክፍያ ማረጋገጫ screenshot ይላኩ"
+        "🏦 **CBE ክፍያ**\n\n"
+        "1️⃣ ከታች ባለው **'Get Account'** ቁልፍ ይጫኑ\n"
+        "2️⃣ የአካውንት ዝርዝሮችን ይቀበሉ\n"
+        "3️⃣ ወደ አካውንቱ ይክፈሉ\n"
+        "4️⃣ የክፍያ ማረጋገጫ screenshot ይላኩ\n\n"
+        "💰 **የክፍያ መጠን:**\n"
+        "• ተደጋጋሚ: 500 ETB\n"
+        "• የአንድ ጊዜ: 1000 ETB\n\n"
+        "📸 **ከክፍያ በኋላ screenshot ይላኩ**"
+    ),
+    "telebirr": (
+        "📱 **ቴሌብር ክፍያ**\n\n"
+        "1️⃣ ከታች ባለው **'Get Account'** ቁልፍ ይጫኑ\n"
+        "2️⃣ የአካውንት ዝርዝሮችን ይቀበሉ\n"
+        "3️⃣ ወደ አካውንቱ ይክፈሉ\n"
+        "4️⃣ የክፍያ ማረጋገጫ screenshot ይላኩ\n\n"
+        "💰 **የክፍያ መጠን:**\n"
+        "• ተደጋጋሚ: 500 ETB\n"
+        "• የአንድ ጊዜ: 1000 ETB\n\n"
+        "📸 **ከክፍያ በኋላ screenshot ይላኩ**"
     ),
     "mpesa": (
-            "🏦 **CBE ክፍያ መመሪያ**\n\n"
+            "🏦 **MPesa ክፍያ መመሪያ**\n\n"
             "1️⃣ ታች ባለው account ይክፈሉ:\n"
             "📋 አካውንት ቁጥር: 0709564092\n"
             "👤 ስም: Zebenay Zeleke\n\n"
@@ -240,6 +257,7 @@ async def subscription_selection(update: Update, context: ContextTypes.DEFAULT_T
         [InlineKeyboardButton("🪙 Crypto", callback_data="pay_crypto")],
         [InlineKeyboardButton("⭐ ቴሌግራም ስታር", callback_data="pay_telegram_star")],
         [InlineKeyboardButton("🏦 CBE", callback_data="pay_cbe")],
+        [InlineKeyboardButton("📱 ቴሌብር", callback_data="pay_telebirr")],
         [InlineKeyboardButton("🏦 MPesa", callback_data="pay_mpesa")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -316,9 +334,19 @@ async def payment_selection(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             "ፎቶውን ከታች ባለው የፎቶ አዝራር ይላኩ"
         )
 
-        keyboard = [
-            [InlineKeyboardButton("❌ ሰርዝ", callback_data="cancel_order")]
-        ]
+        # ============================================
+        # SPECIAL: For CBE and Telebirr - "Get Account" button
+        # ============================================
+        if payment_method in ["cbe", "telebirr"]:
+            keyboard = [
+                [InlineKeyboardButton("📋 አካውንት አግኝ", callback_data=f"get_account_{payment_method}")],  # Now a callback
+                [InlineKeyboardButton("❌ ሰርዝ", callback_data="cancel_order")]
+            ]
+        else:
+            keyboard = [
+                [InlineKeyboardButton("❌ ሰርዝ", callback_data="cancel_order")]
+            ]
+        
         reply_markup = InlineKeyboardMarkup(keyboard)
 
         await query.edit_message_text(
@@ -329,6 +357,140 @@ async def payment_selection(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
         # Store that user is waiting to send payment screenshot
         user_sessions[user_id]['awaiting_payment_screenshot'] = True
+
+
+# ============================================
+# GET ACCOUNT HANDLER - Requests account from admin
+# ============================================
+async def get_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle 'Get Account' button - request account details from admin."""
+    query = update.callback_query
+    await query.answer()
+
+    user_id = str(query.from_user.id)
+    payment_method = query.data.replace("get_account_", "")
+
+    # Get user details
+    user = query.from_user
+    subscription = user_sessions.get(user_id, {}).get('subscription', 'Unknown')
+    sub_name = SUBSCRIPTION_TYPES.get(subscription, {}).get('name', 'Unknown')
+    sub_fee = SUBSCRIPTION_TYPES.get(subscription, {}).get('fee', 'Unknown')
+    payment_name = PAYMENT_METHODS.get(payment_method, 'Unknown')
+
+    # Tell user we're requesting the account
+    await query.edit_message_text(
+        f"⏳ **እባክዎ ይጠብቁ...**\n\n"
+        f"የ{payment_name} አካውንት ዝርዝሮችን ከአስተዳዳሪ እየጠየቅን ነው።\n"
+        f"በቅርቡ ይደርስዎታል።\n\n"
+        f"📅 እቅድ: {sub_name}\n"
+        f"💰 ዋጋ: {sub_fee}"
+    )
+
+    # Store that user is waiting for account details
+    user_sessions[user_id]['awaiting_account'] = True
+    user_sessions[user_id]['account_request_payment'] = payment_method
+
+    # Notify admin to provide account details
+    admin_message = (
+        f"📋 **የአካውንት ዝርዝር ጥያቄ**\n\n"
+        f"👤 ተጠቃሚ: {user.full_name}\n"
+        f"🆔 መለያ: `{user.id}`\n"
+        f"📱 የተጠቃሚ ስም: @{user.username or 'N/A'}\n"
+        f"📅 እቅድ: {sub_name}\n"
+        f"💰 ዋጋ: {sub_fee}\n"
+        f"💳 ክፍያ: {payment_name}\n\n"
+        f"**Action:** Reply to this message with the account details to send to the user.\n"
+        f"Example reply: `Account: 1000130939547 | Name: Ermiyas Fasil`"
+    )
+
+    try:
+        await context.bot.send_message(
+            chat_id=ADMIN_CHAT_ID,
+            text=admin_message,
+            parse_mode='Markdown'
+        )
+        logger.info(f"Account request sent to admin for user {user_id}")
+    except Exception as e:
+        logger.error(f"Failed to send account request to admin: {e}")
+        await query.edit_message_text(
+            "⚠️ **ችግር ተፈጥሯል**\n\n"
+            "የአካውንት ጥያቄዎ ለአስተዳዳሪ መላክ አልተቻለም።\n"
+            "እባክዎ በቀጥታ ያግኙን: @jobenale"
+        )
+
+
+# ============================================
+# ADMIN SEND ACCOUNT DETAILS - Reply to account request
+# ============================================
+async def admin_send_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Admin replies to account request to send account details to user."""
+    if str(update.effective_user.id) != ADMIN_CHAT_ID:
+        return  # Silently ignore non-admin replies
+
+    if update.message.reply_to_message:
+        reply_text = update.message.reply_to_message.text or update.message.reply_to_message.caption or ""
+        
+        # Check if this is an account request
+        if "📋 **የአካውንት ዝርዝር ጥያቄ**" in reply_text:
+            # Extract user ID from the replied message
+            user_id_match = re.search(r'🆔 መለያ: `(\d+)`', reply_text)
+            
+            if user_id_match:
+                user_id = user_id_match.group(1)
+                
+                # Check if user is still waiting for account
+                if user_id in user_sessions and user_sessions[user_id].get('awaiting_account', False):
+                    # Get payment method
+                    payment_method = user_sessions[user_id].get('account_request_payment', 'Unknown')
+                    payment_name = PAYMENT_METHODS.get(payment_method, 'Unknown')
+                    
+                    # Get subscription details
+                    subscription = user_sessions[user_id].get('subscription', 'Unknown')
+                    sub_name = SUBSCRIPTION_TYPES.get(subscription, {}).get('name', 'Unknown')
+                    sub_fee = SUBSCRIPTION_TYPES.get(subscription, {}).get('fee', 'Unknown')
+                    
+                    # Send account details to user
+                    account_message = (
+                        f"📋 **የ{payment_name} አካውንት ዝርዝሮች**\n\n"
+                        f"{update.message.text}\n\n"
+                        f"📅 እቅድ: {sub_name}\n"
+                        f"💰 ዋጋ: {sub_fee}\n\n"
+                        f"✅ ከክፍያ በኋላ ስክሪን ሾቱን ይላኩ"
+                    )
+                    
+                    try:
+                        await context.bot.send_message(
+                            chat_id=user_id,
+                            text=account_message,
+                            parse_mode='Markdown'
+                        )
+                        
+                        await update.message.reply_text(
+                            f"✅ Account details sent to user {user_id}"
+                        )
+                        
+                        # Clear awaiting account state
+                        user_sessions[user_id]['awaiting_account'] = False
+                        # Now user can send screenshot
+                        user_sessions[user_id]['awaiting_payment_screenshot'] = True
+                        
+                    except Exception as e:
+                        await update.message.reply_text(f"❌ Failed to send account details: {str(e)}")
+                else:
+                    await update.message.reply_text(
+                        "⚠️ User is no longer waiting for account details or session expired."
+                    )
+            else:
+                await update.message.reply_text(
+                    "⚠️ Could not find user ID in the replied message."
+                )
+        else:
+            # Not an account request, maybe it's for access
+            await admin_send_access(update, context)
+    else:
+        await update.message.reply_text(
+            "ℹ️ Please reply to the account request message with the account details."
+        )
 
 
 # ============================================
@@ -672,7 +834,7 @@ async def admin_reject(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 # ============================================
-# ADMIN SEND ACCESS - UPDATED WITH ESCAPE
+# ADMIN SEND ACCESS
 # ============================================
 async def admin_send_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Admin can reply directly to send access content."""
@@ -801,11 +963,12 @@ def main() -> None:
     # Callback handlers
     application.add_handler(CallbackQueryHandler(subscription_selection, pattern="^sub_"))
     application.add_handler(CallbackQueryHandler(payment_selection, pattern="^pay_"))
+    application.add_handler(CallbackQueryHandler(get_account, pattern="^get_account_"))  # NEW: Get Account handler
     application.add_handler(CallbackQueryHandler(check_status, pattern="^check_status"))
     application.add_handler(CallbackQueryHandler(cancel_order, pattern="^cancel_order"))
 
-    # Admin message forwarding
-    application.add_handler(MessageHandler(filters.TEXT & filters.REPLY, admin_send_access))
+    # Admin message forwarding - account details first, then access
+    application.add_handler(MessageHandler(filters.TEXT & filters.REPLY, admin_send_account))
     application.add_handler(MessageHandler(filters.PHOTO & filters.REPLY, admin_send_access))
     application.add_handler(MessageHandler(filters.Document.ALL & filters.REPLY, admin_send_access))
 
@@ -813,6 +976,7 @@ def main() -> None:
     print("🤖 Bot is running with hybrid payment system...")
     print("⭐ Star payments: Automated with invoice button")
     print("🪙 Crypto & 🏦 Mobile: Manual with screenshot verification")
+    print("📱 Telebirr & CBE: Admin provides account details on request")
     print(f"👑 Admin Chat ID: {ADMIN_CHAT_ID}")
     print("⚠️ Make sure the admin has started the bot!")
     application.run_polling(allowed_updates=Update.ALL_TYPES)
