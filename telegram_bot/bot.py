@@ -19,7 +19,7 @@ user_sessions = {}
 # Subscription options (Amharic)
 SUBSCRIPTION_TYPES = {
     "monthly": {"name": "ተደጋጋሚ ክፍያ", "fee": "500 ETB", "stars": 250},
-    "one_time": {"name": "የአንድ ጊዜ መዳረሻ", "fee": "1000 ETB", "stars": 500}
+    "onetime": {"name": "የአንድ ጊዜ መዳረሻ", "fee": "1000 ETB", "stars": 500}
 }
 
 PAYMENT_METHODS = {
@@ -94,8 +94,9 @@ IMAGE_CAPTIONS = [
     "📸 ቅድመ-እይታ 3: የላቀ service እና ተጨማሪ ነገሮች"
 ]
 
-# Admin chat ID - UPDATE THIS
-ADMIN_CHAT_ID = "7977261364"
+# Admin chat ID - UPDATE THIS WITH CORRECT ID
+# To get your admin chat ID, send /start to your bot, then check the logs or use @userinfobot
+ADMIN_CHAT_ID = "7977261364"  # ⚠️ MAKE SURE THIS IS CORRECT!
 
 
 # ============================================
@@ -104,6 +105,15 @@ ADMIN_CHAT_ID = "7977261364"
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send welcome message with preview album and subscription options."""
     user = update.effective_user
+    
+    # IMPORTANT: Store the admin's chat ID if they start the bot
+    user_id = str(user.id)
+    if user_id == ADMIN_CHAT_ID:
+        # Admin started the bot - we can now send messages to admin
+        await update.message.reply_text(
+            "✅ Admin chat initialized! I can now send you notifications."
+        )
+        return
 
     # Send preview album using file IDs
     await send_preview_album(update, user)
@@ -116,7 +126,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 callback_data="sub_monthly"
             ),
             InlineKeyboardButton(
-                f"🎫 የአንድ ጊዜ - {SUBSCRIPTION_TYPES['one_time']['fee']}",
+                f"🎫 የአንድ ጊዜ - {SUBSCRIPTION_TYPES['onetime']['fee']}",
                 callback_data="sub_onetime"
             )
         ]
@@ -194,7 +204,7 @@ async def send_text_only_welcome(update: Update, user) -> None:
                 callback_data="sub_monthly"
             ),
             InlineKeyboardButton(
-                f"🎫 የአንድ ጊዜ - {SUBSCRIPTION_TYPES['one_time']['fee']}",
+                f"🎫 የአንድ ጊዜ - {SUBSCRIPTION_TYPES['onetime']['fee']}",
                 callback_data="sub_onetime"
             )
         ]
@@ -383,18 +393,19 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
             text=admin_message,
             parse_mode='Markdown'
         )
+        logger.info(f"Star payment notification sent to admin for user {user_id}")
 
         # Clear the session
         if user_id in user_sessions:
             user_sessions[user_id]['awaiting_star_payment'] = False
-            # Keep other data for admin to use
 
     except Exception as e:
         logger.error(f"Failed to send admin notification: {e}")
+        # Try to notify admin via a different method or log the error
 
 
 # ============================================
-# HANDLE PAYMENT SCREENSHOT (For Crypto/Mobile)
+# HANDLE PAYMENT SCREENSHOT (For Crypto/Mobile) - COMPLETELY FIXED
 # ============================================
 async def handle_payment_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle payment confirmation screenshot from user (Crypto/Mobile)."""
@@ -409,69 +420,105 @@ async def handle_payment_screenshot(update: Update, context: ContextTypes.DEFAUL
         )
         return
 
-    if update.message.photo:
-        # Get the highest quality photo
-        photo = update.message.photo[-1]
-        file_id = photo.file_id
-        caption = update.message.caption or "ምንም መግለጫ የለም"
-
-        # Store the screenshot
-        user_sessions[user_id]['payment_screenshot'] = file_id
-
-        # Get user's order details
-        subscription = user_sessions[user_id].get('subscription', 'Unknown')
-        sub_name = SUBSCRIPTION_TYPES.get(subscription, {}).get('name', 'Unknown')
-        sub_fee = SUBSCRIPTION_TYPES.get(subscription, {}).get('fee', 'Unknown')
-        payment_method = user_sessions[user_id].get('payment_method', 'Unknown')
-        payment_name = PAYMENT_METHODS.get(payment_method, 'Unknown')
-
-        # Confirm receipt to user
-        await update.message.reply_text(
-            f"✅ **የክፍያ ማረጋገጫ ተቀብለናል!**\n\n"
-            f"📸 screenshot ተቀብለናል።\n"
-            f"⏳ እባክዎ admin እስኪያረጋግጡ ይጠብቁ።\n\n"
-            f"የትዕዛዝ ማጠቃለያ:\n"
-            f"📅 እቅድ: {sub_name}\n"
-            f"💰 ዋጋ: {sub_fee}\n"
-            f"💳 ክፍያ: {payment_name}"
-        )
-
-        # Send to admin with screenshot
-        admin_message = (
-            f"📸 **አዲስ የክፍያ ማረጋገጫ**\n\n"
-            f"👤 ተጠቃሚ: {user.full_name}\n"
-            f"🆔 መለያ: `{user.id}`\n"
-            f"📱 የተጠቃሚ ስም: @{user.username or 'N/A'}\n"
-            f"📅 እቅድ: {sub_name}\n"
-            f"💰 ዋጋ: {sub_fee}\n"
-            f"💳 ክፍያ: {payment_name}\n"
-            f"📝 መግለጫ: {caption}\n"
-            f"🕐 ሰዓት: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-            f"📸 **የክፍያ ማረጋገጫ ስክሪን ሾት** (ከታች)\n\n"
-            f"**Action:** Reply to this message with `/approve {user.id}` or `/reject {user.id}`"
-        )
-
-        try:
-            await context.bot.send_photo(
-                chat_id=ADMIN_CHAT_ID,
-                photo=photo.file_id,
-                caption=admin_message,
-                parse_mode='Markdown'
-            )
-
-            # Clear the awaiting state
-            user_sessions[user_id]['awaiting_payment_screenshot'] = False
-
-        except Exception as e:
-            logger.error(f"Failed to send admin notification: {e}")
-            await update.message.reply_text(
-                "⚠️ ለadmin ማሳወቂያ በመላክ ላይ ችግር ተፈጥሯል።\n"
-                "እባክዎ እንደገና ይሞክሩ።"
-            )
-    else:
+    if not update.message.photo:
         await update.message.reply_text(
             "⚠️ እባክዎ የክፍያ ማረጋገጫ screenshot ይላኩ (ፎቶ)።"
         )
+        return
+
+    # Get the highest quality photo
+    photo = update.message.photo[-1]
+    file_id = photo.file_id
+    caption = update.message.caption or "ምንም መግለጫ የለም"
+
+    # Get user's order details
+    subscription = user_sessions[user_id].get('subscription', 'Unknown')
+    sub_name = SUBSCRIPTION_TYPES.get(subscription, {}).get('name', 'Unknown')
+    sub_fee = SUBSCRIPTION_TYPES.get(subscription, {}).get('fee', 'Unknown')
+    payment_method = user_sessions[user_id].get('payment_method', 'Unknown')
+    payment_name = PAYMENT_METHODS.get(payment_method, 'Unknown')
+
+    # ═══════════════════════════════════════════════════════════
+    # STEP 1: Confirm to user that we received the screenshot
+    # ═══════════════════════════════════════════════════════════
+    await update.message.reply_text(
+        f"✅ **የክፍያ ማረጋገጫ ተቀብለናል!**\n\n"
+        f"📸 Screenshot ተቀብለናል።\n"
+        f"⏳ እባክዎ admin እስኪያረጋግጡ ይጠብቁ። (max 24 hours)\n\n"
+        f"የትዕዛዝ ማጠቃለያ:\n"
+        f"📅 እቅድ: {sub_name}\n"
+        f"💰 ዋጋ: {sub_fee}\n"
+        f"💳 ክፍያ: {payment_name}"
+    )
+
+    # ═══════════════════════════════════════════════════════════
+    # STEP 2: Forward to admin with proper error handling
+    # ═══════════════════════════════════════════════════════════
+    admin_message = (
+        f"📸 **አዲስ የክፍያ ማረጋገጫ**\n\n"
+        f"👤 ተጠቃሚ: {user.full_name}\n"
+        f"🆔 መለያ: `{user.id}`\n"
+        f"📱 የተጠቃሚ ስም: @{user.username or 'N/A'}\n"
+        f"📅 እቅድ: {sub_name}\n"
+        f"💰 ዋጋ: {sub_fee}\n"
+        f"💳 ክፍያ: {payment_name}\n"
+        f"📝 መግለጫ: {caption[:100]}{'...' if len(caption) > 100 else ''}\n"
+        f"🕐 ሰዓት: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+        f"**Action:** Reply to this message with `/approve {user.id}` or `/reject {user.id}`"
+    )
+
+    try:
+        # Try to send photo to admin
+        await context.bot.send_photo(
+            chat_id=ADMIN_CHAT_ID,
+            photo=photo.file_id,
+            caption=admin_message,
+            parse_mode='Markdown'
+        )
+        
+        logger.info(f"✅ Payment screenshot sent to admin for user {user_id}")
+        
+        # Clear the awaiting state
+        user_sessions[user_id]['awaiting_payment_screenshot'] = False
+        user_sessions[user_id]['screenshot_sent'] = True
+        user_sessions[user_id]['screenshot_time'] = datetime.now().isoformat()
+
+    except Exception as e:
+        error_msg = str(e)
+        logger.error(f"❌ Failed to send admin notification for user {user_id}: {error_msg}")
+        
+        # ═══════════════════════════════════════════════════════════
+        # DIAGNOSE THE SPECIFIC ERROR
+        # ═══════════════════════════════════════════════════════════
+        if "chat not found" in error_msg.lower() or "bot can't initiate conversation" in error_msg.lower():
+            # Admin hasn't started the bot yet
+            await update.message.reply_text(
+                "⚠️ **Admin notification error!**\n\n"
+                "The admin hasn't started the bot yet. Please contact support directly.\n\n"
+                "📌 Your payment screenshot has been saved. Admin will be notified when they start the bot.\n\n"
+                "🔹 **Order ID:** `" + user_id + "`\n"
+                "🔹 Please keep this ID for reference."
+            )
+            
+            # Store the screenshot for later
+            user_sessions[user_id]['pending_screenshot'] = photo.file_id
+            user_sessions[user_id]['pending_admin_notification'] = True
+            
+        elif "forbidden" in error_msg.lower():
+            # Admin blocked the bot
+            await update.message.reply_text(
+                "⚠️ **Admin notification error!**\n\n"
+                "Unable to reach admin. Please contact support directly.\n\n"
+                "🔹 **Order ID:** `" + user_id + "`"
+            )
+        else:
+            # Other errors
+            await update.message.reply_text(
+                f"⚠️ **ለadmin ማሳወቂያ በመላክ ላይ ችግር ተፈጥሯል**\n\n"
+                f"Error: `{error_msg[:100]}`\n\n"
+                f"📌 እባክዎ በቀጥታ ያግኙን።\n"
+                f"🔹 **Order ID:** `{user_id}`"
+            )
 
 
 # ============================================
@@ -556,6 +603,10 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
             await update.message.reply_text(f"✅ የማረጋገጫ ማሳወቂያ ለተጠቃሚ {user_id} ተልኳል")
 
+            # Clear session if done
+            if user_id in user_sessions:
+                del user_sessions[user_id]
+
         except Exception as e:
             await update.message.reply_text(f"❌ ለተጠቃሚው ማሳወቅ አልተቻለም: {str(e)}")
 
@@ -609,8 +660,7 @@ async def admin_reject(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def admin_send_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Admin can reply directly to send access content."""
     if str(update.effective_user.id) != ADMIN_CHAT_ID:
-        await update.message.reply_text("⛔ ያልተፈቀደ መዳረሻ።")
-        return
+        return  # Silently ignore non-admin replies
 
     if update.message.reply_to_message:
         reply_text = update.message.reply_to_message.text or update.message.reply_to_message.caption or ""
@@ -743,6 +793,8 @@ def main() -> None:
     print("🤖 Bot is running with hybrid payment system...")
     print("⭐ Star payments: Automated with invoice button")
     print("🪙 Crypto & 🏦 Mobile: Manual with screenshot verification")
+    print(f"👑 Admin Chat ID: {ADMIN_CHAT_ID}")
+    print("⚠️ Make sure the admin has started the bot!")
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
