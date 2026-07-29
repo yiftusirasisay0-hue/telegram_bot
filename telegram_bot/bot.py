@@ -95,8 +95,7 @@ IMAGE_CAPTIONS = [
 ]
 
 # Admin chat ID - UPDATE THIS WITH CORRECT ID
-# To get your admin chat ID, send /start to your bot, then check the logs or use @userinfobot
-ADMIN_CHAT_ID = "7977261364"  # ⚠️ MAKE SURE THIS IS CORRECT!
+ADMIN_CHAT_ID = "7977261364"
 
 
 # ============================================
@@ -401,11 +400,28 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
 
     except Exception as e:
         logger.error(f"Failed to send admin notification: {e}")
-        # Try to notify admin via a different method or log the error
 
 
 # ============================================
-# HANDLE PAYMENT SCREENSHOT (For Crypto/Mobile) - COMPLETELY FIXED
+# ESCAPE MARKDOWN HELPER
+# ============================================
+def escape_markdown(text):
+    """Escape special characters that break Markdown parsing."""
+    if not text:
+        return ""
+    # Characters that need escaping in Markdown
+    escape_chars = r'_*[]()~`>#+-=|{}.!'
+    result = []
+    for char in str(text):
+        if char in escape_chars:
+            result.append(f'\\{char}')
+        else:
+            result.append(char)
+    return ''.join(result)
+
+
+# ============================================
+# HANDLE PAYMENT SCREENSHOT (For Crypto/Mobile) - FIXED
 # ============================================
 async def handle_payment_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle payment confirmation screenshot from user (Crypto/Mobile)."""
@@ -429,18 +445,29 @@ async def handle_payment_screenshot(update: Update, context: ContextTypes.DEFAUL
     # Get the highest quality photo
     photo = update.message.photo[-1]
     file_id = photo.file_id
+    
+    # Get caption (user might not have entered one)
     caption = update.message.caption or "ምንም መግለጫ የለም"
 
-    # Get user's order details
+    # Escape ALL user-provided text to prevent Markdown errors
+    safe_full_name = escape_markdown(user.full_name or 'User')
+    safe_username = user.username or 'N/A'
+    if safe_username != 'N/A':
+        safe_username = f'@{safe_username}'
+    
+    # Get subscription details
     subscription = user_sessions[user_id].get('subscription', 'Unknown')
     sub_name = SUBSCRIPTION_TYPES.get(subscription, {}).get('name', 'Unknown')
     sub_fee = SUBSCRIPTION_TYPES.get(subscription, {}).get('fee', 'Unknown')
     payment_method = user_sessions[user_id].get('payment_method', 'Unknown')
     payment_name = PAYMENT_METHODS.get(payment_method, 'Unknown')
+    
+    # Escape the caption
+    safe_caption = escape_markdown(caption[:100])
+    if len(caption) > 100:
+        safe_caption += '...'
 
-    # ═══════════════════════════════════════════════════════════
-    # STEP 1: Confirm to user that we received the screenshot
-    # ═══════════════════════════════════════════════════════════
+    # Confirm to user that we received the screenshot
     await update.message.reply_text(
         f"✅ **የክፍያ ማረጋገጫ ተቀብለናል!**\n\n"
         f"📸 Screenshot ተቀብለናል።\n"
@@ -451,74 +478,64 @@ async def handle_payment_screenshot(update: Update, context: ContextTypes.DEFAUL
         f"💳 ክፍያ: {payment_name}"
     )
 
-    # ═══════════════════════════════════════════════════════════
-    # STEP 2: Forward to admin with proper error handling
-    # ═══════════════════════════════════════════════════════════
-    admin_message = (
-        f"📸 **አዲስ የክፍያ ማረጋገጫ**\n\n"
-        f"👤 ተጠቃሚ: {user.full_name}\n"
-        f"🆔 መለያ: `{user.id}`\n"
-        f"📱 የተጠቃሚ ስም: @{user.username or 'N/A'}\n"
+    # Forward to admin with HTML format (most reliable)
+    admin_message_html = (
+        f"📸 <b>አዲስ የክፍያ ማረጋገጫ</b>\n\n"
+        f"👤 ተጠቃሚ: {safe_full_name}\n"
+        f"🆔 መለያ: <code>{user.id}</code>\n"
+        f"📱 የተጠቃሚ ስም: {safe_username}\n"
         f"📅 እቅድ: {sub_name}\n"
         f"💰 ዋጋ: {sub_fee}\n"
         f"💳 ክፍያ: {payment_name}\n"
-        f"📝 መግለጫ: {caption[:100]}{'...' if len(caption) > 100 else ''}\n"
+        f"📝 መግለጫ: {safe_caption}\n"
         f"🕐 ሰዓት: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-        f"**Action:** Reply to this message with `/approve {user.id}` or `/reject {user.id}`"
+        f"<b>Action:</b> Reply to this message with /approve {user.id} or /reject {user.id}"
     )
 
     try:
-        # Try to send photo to admin
         await context.bot.send_photo(
             chat_id=ADMIN_CHAT_ID,
             photo=photo.file_id,
-            caption=admin_message,
-            parse_mode='Markdown'
+            caption=admin_message_html,
+            parse_mode='HTML'
         )
         
-        logger.info(f"✅ Payment screenshot sent to admin for user {user_id}")
-        
-        # Clear the awaiting state
+        logger.info(f"✅ Payment screenshot sent to admin (HTML) for user {user_id}")
         user_sessions[user_id]['awaiting_payment_screenshot'] = False
         user_sessions[user_id]['screenshot_sent'] = True
-        user_sessions[user_id]['screenshot_time'] = datetime.now().isoformat()
 
     except Exception as e:
         error_msg = str(e)
-        logger.error(f"❌ Failed to send admin notification for user {user_id}: {error_msg}")
+        logger.error(f"❌ Failed to send admin notification: {error_msg}")
         
-        # ═══════════════════════════════════════════════════════════
-        # DIAGNOSE THE SPECIFIC ERROR
-        # ═══════════════════════════════════════════════════════════
-        if "chat not found" in error_msg.lower() or "bot can't initiate conversation" in error_msg.lower():
-            # Admin hasn't started the bot yet
-            await update.message.reply_text(
-                "⚠️ **Admin notification error!**\n\n"
-                "The admin hasn't started the bot yet. Please contact support directly.\n\n"
-                "📌 Your payment screenshot has been saved. Admin will be notified when they start the bot.\n\n"
-                "🔹 **Order ID:** `" + user_id + "`\n"
-                "🔹 Please keep this ID for reference."
+        # Try fallback with plain text
+        try:
+            plain_text = admin_message_html.replace('<b>', '').replace('</b>', '').replace('<code>', '').replace('</code>', '')
+            await context.bot.send_photo(
+                chat_id=ADMIN_CHAT_ID,
+                photo=photo.file_id,
+                caption=plain_text
             )
+            logger.info(f"✅ Payment screenshot sent to admin (plain text) for user {user_id}")
+            user_sessions[user_id]['awaiting_payment_screenshot'] = False
             
-            # Store the screenshot for later
-            user_sessions[user_id]['pending_screenshot'] = photo.file_id
-            user_sessions[user_id]['pending_admin_notification'] = True
+        except Exception as e2:
+            logger.error(f"❌ All methods failed: {e2}")
             
-        elif "forbidden" in error_msg.lower():
-            # Admin blocked the bot
-            await update.message.reply_text(
-                "⚠️ **Admin notification error!**\n\n"
-                "Unable to reach admin. Please contact support directly.\n\n"
-                "🔹 **Order ID:** `" + user_id + "`"
-            )
-        else:
-            # Other errors
-            await update.message.reply_text(
-                f"⚠️ **ለadmin ማሳወቂያ በመላክ ላይ ችግር ተፈጥሯል**\n\n"
-                f"Error: `{error_msg[:100]}`\n\n"
-                f"📌 እባክዎ በቀጥታ ያግኙን።\n"
-                f"🔹 **Order ID:** `{user_id}`"
-            )
+            if "chat not found" in str(e2).lower() or "bot can't initiate" in str(e2).lower():
+                await update.message.reply_text(
+                    "⚠️ **Admin notification error!**\n\n"
+                    "The admin hasn't started the bot yet. Please contact support directly.\n\n"
+                    "🔹 **Order ID:** `" + user_id + "`"
+                )
+                user_sessions[user_id]['pending_screenshot'] = photo.file_id
+            else:
+                await update.message.reply_text(
+                    f"⚠️ **ለadmin ማሳወቂያ በመላክ ላይ ችግር ተፈጥሯል**\n\n"
+                    f"Error: `{str(e2)[:100]}`\n\n"
+                    f"📌 እባክዎ በቀጥታ ያግኙን።\n"
+                    f"🔹 **Order ID:** `{user_id}`"
+                )
 
 
 # ============================================
@@ -655,7 +672,7 @@ async def admin_reject(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 # ============================================
-# ADMIN SEND ACCESS
+# ADMIN SEND ACCESS - UPDATED WITH ESCAPE
 # ============================================
 async def admin_send_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Admin can reply directly to send access content."""
@@ -664,8 +681,11 @@ async def admin_send_access(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
     if update.message.reply_to_message:
         reply_text = update.message.reply_to_message.text or update.message.reply_to_message.caption or ""
-        user_id_match = re.search(r'🆔 መለያ: `(\d+)`', reply_text)
-
+        user_id_match = re.search(r'🆔 መለያ: <code>(\d+)</code>', reply_text)  # HTML version
+        
+        if not user_id_match:
+            user_id_match = re.search(r'🆔 መለያ: `(\d+)`', reply_text)  # Markdown version
+        
         if not user_id_match:
             user_id_match = re.search(r'🆔 User ID: `(\d+)`', reply_text)
 
