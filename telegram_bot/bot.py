@@ -360,7 +360,7 @@ async def payment_selection(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 # ============================================
-# GET ACCOUNT HANDLER - Requests account from admin
+# GET ACCOUNT HANDLER - FIXED WITH ESCAPE
 # ============================================
 async def get_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle 'Get Account' button - request account details from admin."""
@@ -377,6 +377,14 @@ async def get_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     sub_fee = SUBSCRIPTION_TYPES.get(subscription, {}).get('fee', 'Unknown')
     payment_name = PAYMENT_METHODS.get(payment_method, 'Unknown')
 
+    # ═══════════════════════════════════════════════════════════
+    # FIX: Escape user-provided text to prevent Markdown errors
+    # ═══════════════════════════════════════════════════════════
+    safe_full_name = escape_markdown(user.full_name or 'User')
+    safe_username = user.username or 'N/A'
+    if safe_username != 'N/A':
+        safe_username = f'@{safe_username}'
+
     # Tell user we're requesting the account
     await query.edit_message_text(
         f"⏳ **እባክዎ ይጠብቁ...**\n\n"
@@ -390,37 +398,54 @@ async def get_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     user_sessions[user_id]['awaiting_account'] = True
     user_sessions[user_id]['account_request_payment'] = payment_method
 
-    # Notify admin to provide account details
-    admin_message = (
-        f"📋 **የአካውንት ዝርዝር ጥያቄ**\n\n"
-        f"👤 ተጠቃሚ: {user.full_name}\n"
-        f"🆔 መለያ: `{user.id}`\n"
-        f"📱 የተጠቃሚ ስም: @{user.username or 'N/A'}\n"
+    # ═══════════════════════════════════════════════════════════
+    # FIX: Use HTML parse mode instead of Markdown
+    # ═══════════════════════════════════════════════════════════
+    admin_message_html = (
+        f"📋 <b>የአካውንት ዝርዝር ጥያቄ</b>\n\n"
+        f"👤 ተጠቃሚ: {safe_full_name}\n"
+        f"🆔 መለያ: <code>{user.id}</code>\n"
+        f"📱 የተጠቃሚ ስም: {safe_username}\n"
         f"📅 እቅድ: {sub_name}\n"
         f"💰 ዋጋ: {sub_fee}\n"
         f"💳 ክፍያ: {payment_name}\n\n"
-        f"**Action:** Reply to this message with the account details to send to the user.\n"
-        f"Example reply: `Account: 1000130939547 | Name: Ermiyas Fasil`"
+        f"<b>Action:</b> Reply to this message with the account details to send to the user.\n"
+        f"Example reply: <code>Account: 1000130939547 | Name: Ermiyas Fasil</code>"
     )
 
     try:
+        # Send with HTML parse mode (more reliable)
         await context.bot.send_message(
             chat_id=ADMIN_CHAT_ID,
-            text=admin_message,
-            parse_mode='Markdown'
+            text=admin_message_html,
+            parse_mode='HTML'
         )
         logger.info(f"Account request sent to admin for user {user_id}")
+        
     except Exception as e:
-        logger.error(f"Failed to send account request to admin: {e}")
-        await query.edit_message_text(
-            "⚠️ **ችግር ተፈጥሯል**\n\n"
-            "የአካውንት ጥያቄዎ ለአስተዳዳሪ መላክ አልተቻለም።\n"
-            "እባክዎ በቀጥታ ያግኙን: @jobenale"
-        )
-
+        error_msg = str(e)
+        logger.error(f"Failed to send account request to admin: {error_msg}")
+        
+        # Try fallback with plain text
+        try:
+            plain_text = admin_message_html.replace('<b>', '').replace('</b>', '').replace('<code>', '').replace('</code>', '')
+            await context.bot.send_message(
+                chat_id=ADMIN_CHAT_ID,
+                text=plain_text
+            )
+            logger.info(f"Account request sent to admin (plain text) for user {user_id}")
+            
+        except Exception as e2:
+            logger.error(f"All methods failed: {e2}")
+            await query.edit_message_text(
+                f"⚠️ **ችግር ተፈጥሯል**\n\n"
+                f"የአካውንት ጥያቄዎ ለአስተዳዳሪ መላክ አልተቻለም።\n"
+                f"እባክዎ በቀጥታ ያግኙን: @jobenale\n\n"
+                f"🔹 **Order ID:** `{user_id}`"
+            )
 
 # ============================================
-# ADMIN SEND ACCOUNT DETAILS - Reply to account request
+# ADMIN SEND ACCOUNT DETAILS - FIXED WITH HTML
 # ============================================
 async def admin_send_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Admin replies to account request to send account details to user."""
@@ -430,10 +455,12 @@ async def admin_send_account(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if update.message.reply_to_message:
         reply_text = update.message.reply_to_message.text or update.message.reply_to_message.caption or ""
         
-        # Check if this is an account request
-        if "📋 **የአካውንት ዝርዝር ጥያቄ**" in reply_text:
-            # Extract user ID from the replied message
-            user_id_match = re.search(r'🆔 መለያ: `(\d+)`', reply_text)
+        # Check if this is an account request (supports both HTML and Markdown)
+        if "📋 የአካውንት ዝርዝር ጥያቄ" in reply_text or "📋 **የአካውንት ዝርዝር ጥያቄ**" in reply_text:
+            # Extract user ID from the replied message (supports both formats)
+            user_id_match = re.search(r'🆔 መለያ: <code>(\d+)</code>', reply_text)  # HTML
+            if not user_id_match:
+                user_id_match = re.search(r'🆔 መለያ: `(\d+)`', reply_text)  # Markdown
             
             if user_id_match:
                 user_id = user_id_match.group(1)
